@@ -1,5 +1,5 @@
 # 小鲸鱼 使用说明（正式版 · V5.1.0）
-> **※ 说明**：下面的版本摘要按当时发布的内容原样保留（属于历史记录）。其中提到的 QQ / NapCat / QQ 空间是当时的事实 —— 从 **V2.5.1 起已彻底下线**，当前版本不再包含这些平台的任何接入。
+> **※ 说明**：下面的版本摘要按当时发布的内容原样保留（属于历史记录）。其中提到的早期第三方平台接入自 **V2.5.1 起已彻底下线**，当前版本只接入 **邻聊（LinChat）**，功能描述一律以邻聊框架为准。
 
 > **V5.1.0 摘要（《我的世界》里说到做到）**
 > · 她在游戏里怎么动手整个换了：以前每件事一个按钮（砍树 / 盖房 / 丢东西各一个），按钮之外的事只能卡壳或嘴上说说；现在只保留六种最基础的动作，其余由她自己判断怎么搭
@@ -588,10 +588,9 @@
 ## 架构
 
 ```
-QQ消息 → NapCat(WS:3001) → agent.py → 模型（本地 LM Studio:1234 / Ollama:11434 / 云端 API） → 回复QQ
-                    ↑                              ↓
-               HTTP API(3000)              发说说 / 发表情包
-               用于发消息 / 发说说
+邻聊消息 → 邻聊底座(WS:5702) → core/linchat_bridge → agent.py → 模型（本地 LM Studio:1234 / Ollama:11434 / 云端 API） → 回复邻聊
+                    ↓
+              发动态（邻聊动态） / 发表情包（底座动态操作）
 
 配置：config.json（模型/参数/主题/开关）  personas/<key>.json（人设卡片，一人一文件）
 模型：providers.py（本地 LM Studio:1234 | Ollama:11434 + 8 家云端预设；V1.8.2 起 Ollama 直接出现在「按功能分工」下拉里） + 优先级列表（保存即置顶生效、失败顺延）
@@ -613,8 +612,8 @@ QQ消息 → NapCat(WS:3001) → agent.py → 模型（本地 LM Studio:1234 / O
 安全：security.py（SQL/提示词/命令注入防护、Key 加密、完整性清单与签名）+ 管理员暗号 + 免责协议
 自启：autostart_mgr.py（注册表 HKCU，免管理员）
 用量：usage.py（usage_log 表 + 日限额 + 超限拦截 + 「这一笔做了什么」明细 + CSV 导入导出）
-QQ 接入：napcat_mgr.py（三层探活 / 一键启动 / 下载安装；V1.8.3 起本机 QQ 已登录时点「启动 NapCat」直接接管——先退官方 QQ 再本地缓存快速登录，不用扫码；程序自己后台拉起时绝不碰 QQ）
-说说 / 动态：qzone.py（能力探测 / 发删说说 / 评论读取与回复）+ qzone_interact.py（读动态 / 点赞 / 评论）
+邻聊底座：linchat_mgr.py（底座探活 / 一键启动 / 随启动自启，内置运行时，WS 默认 5702）+ core/linchat_bridge.py（桥接长连接：邻聊帧 ↔ agent 事件）；自 V2.5.1 起早期第三方平台接入已全部移除
+动态：`linchat_moment` 工具（查看动态列表 / 发动态 / 点赞；邻聊底座无评论帧，评论路径如实报不支持）；旧空间（qzone）链已冻结（`qzone_enabled` 默认关）
 配图：moment_images/（预制）+ stickers/（表情包）+ generated/（生图）
 生图：imagegen.py（OpenAI 兼容 /images/generations，后台线程不卡回复）
 主动关心：care_plans 表（模型判断该关心谁 → 排到未来某个时点 → 到点主动发）
@@ -627,13 +626,13 @@ QQ 接入：napcat_mgr.py（三层探活 / 一键启动 / 下载安装；V1.8.3 
 - **语音回复不再复读**：语音真的发出去了就不再补一屏文字；默认音色加了 +5% 语速 / -2Hz 音调（设置里可改）。
 - **快路由默认关闭**：连着聊的时候一律交给模型；想自己写规则可以填 `触发词 => 回复`。
 - **主动关心到点就发**：静默门槛设 1 分钟（或 0）时无条件发；每个「这次没发」的原因都写日志。
-- **说说评论会回了**：评论区接口不可用时自动转私聊回复评论者（设置 → 说说与动态 选投递方式）。
+- **动态评论**：底座没有评论帧，读评论路径如实报不支持（V2.5.1 起）；想回应评论就直接在私聊里回。
 - **更新不用再下整包**：每版附 `小鲸鱼_Vx_增量包.zip`，文件都在 `payload/` 里，包根只有 `应用增量包.bat` / `apply_delta.ps1` / `README.md`。解压到任意目录 → 双击 `应用增量包.bat` → 它先校验哈希、再备份旧文件（带 `restore.ps1`）、最后才替换；哈希对不上就红字退出，一个字节都不动。
 - **启动检查**：壳子只敲 `/api/ping`（9 毫秒），等 5 秒、最多试 10 次；`/api/health` 的环境检测改成后台缓存（冷启动 7 毫秒）。没装任何组件的干净机器也能秒开。
 - **排版预设**（V1.8.6 修到底）：拖动模式下拖卡片立即生效；「存成预设 / 应用预设 / 恢复默认排版」按 DOM 顺序搬运节点，应用时视口不再被甩到页底。
 - 设置项保存：开关/滑块/下拉改完立刻落盘（「✓ 已自动保存」）；文本框改完保存键呼吸提醒 + 顶部浮条计数；带未保存改动切标签或关窗口会先问「保存并离开 / 放弃修改」。
 - 记忆按账号：`memory_accounts()` + 顶部胶囊 Tab，临时/永久/日记/关系网四块同时按所选账号过滤。
-- NapCat 进程：`napcat_proc.py` 精准识别（光有 `index.js` 不算）+ Windows Job Object 兜底防孤儿，「设置 → 运行环境维护」可一键清理。
+- 邻聊进程：`linchat_mgr.py` 精准识别 + 随启动自启（`linchat_auto_launch`，与 Agent 一起拉起）；「设置 → 邻聊」卡片可启动 / 刷新 / 重连消息桥。
       消耗预估：设置 → 用量 → 消耗预估（V1.8.2 补上「图谱记忆提取 +150 / 图谱注入 +100」，并标明自定义音色走独立进程不吃 token）
 人设：personas_store.py（一人一卡一文件，字段化：姓名/性格/口头禅/雷区/示例）
 学习：learn.py（learn.db，独立于记忆；auto/manual/draw/preset 四种来源，会拼进提示词）
@@ -689,18 +688,16 @@ QQ 接入：napcat_mgr.py（三层探活 / 一键启动 / 下载安装；V1.8.3 
 
 ## 启动
 
-**方式一（推荐）：双击 `小鲸鱼.exe`** —— 打开图形控制台，点「启动 Agent」。
+**方式一（推荐）：双击 `小鲸鱼.exe`** —— 打开图形控制台，点「启动 Agent」或「一键启动」（按顺序拉起 邻聊底座 → 模型服务 → Agent）。
 
-**方式二：双击 `D:\qq-agent\start.bat`** —— 无界面直接跑。
-
-源码方式：`python app_ui.py`（带界面）或 `python agent.py`（纯后端）。
+**方式二：源码方式** —— `python agent.py`（纯后端）或 `python app_ui.py`（带界面）。
 
 **开机自启动**：界面「设置 → 启动与系统」打开开关（写 HKCU 注册表，不需要管理员权限）。
 被自启动拉起时会带 `--autostart` 参数，窗口开完后自动启动 Agent。
 
 ## 停止
 
-双击 `D:\qq-agent\stop.bat`（只停 Agent，QQ 需手动退出）
+在控制台点「停止 Agent」（或直接关控制台，Agent 随进程退出）；邻聊底座若随「一键启动」拉起，可在「设置 → 邻聊」卡片单独停止。
 
 ## 触发规则
 
@@ -714,7 +711,7 @@ QQ 接入：napcat_mgr.py（三层探活 / 一键启动 / 下载安装；V1.8.3 
 | 群里长时间安静 | 可能主动冒个泡 |
 | 离线期间收到的私聊 | 启动后自动补回（不限时间） |
 | 情绪对上时 | 补发一张表情包 |
-| 每天随机 1~10 次 | 自动发 QQ 空间说说 |
+| 每天随机 1~10 次 | 自动发邻聊动态 |
 | 到点（默认 22 点） | 给绑定账号写一篇日记 |
 
 ## 三项进阶能力
@@ -763,7 +760,7 @@ QQ 接入：napcat_mgr.py（三层探活 / 一键启动 / 下载安装；V1.8.3 
 
 ### 4. 私聊引用回复
 
-每条私聊回复都会引用你的消息再答，QQ 里显示成对话气泡式的"回复"。
+每条私聊回复都会引用你的消息再答，邻聊里显示成对话气泡式的"回复"。
 
 开关：`config.json` → `private_quote_reply`（默认 true）
 
@@ -781,7 +778,7 @@ WS 掉线、程序没开、电脑休眠期间收到的私聊，启动后全部�
 
 ### 6. 自动发说说
 
-每天随机发 1~10 条 QQ 空间动态，**内容由模型自己判断**。
+每天随机发 1~10 条邻聊动态，**内容由模型自己判断**。
 
 - 每天 0 点后随机抽一个配额（1~10 之间），不是固定次数
 - 只在 8:00–23:00 之间发
@@ -793,8 +790,7 @@ WS 掉线、程序没开、电脑休眠期间收到的私聊，启动后全部�
 
 开关：`moment_enabled`、`moment_min_per_day`、`moment_max_per_day`、`moment_hours`
 
-> 需要 NapCat 支持 `send_qzone_msg` 接口（较新版本才有）。
-> 报 `不支持的Api` 就升级 NapCat；报 `ENOTFOUND user.qzone.qq.com` 是 NapCat 进程的 DNS 问题，不是代码问题。
+> 发布走邻聊底座的动态操作；底座未连接时如实报「发不出去」（不假成功）。
 
 ### 7. 表情包
 
@@ -825,7 +821,7 @@ WS 掉线、程序没开、电脑休眠期间收到的私聊，启动后全部�
 |---|---|
 | 外观 | 换主题（5 套内置 + 自己写 json）、换左上角图标 |
 | 启动与系统 | 开机自启动开关、保存群聊记忆开关 |
-| 日记与永久记忆 | 开日记、绑定/解绑 QQ 号、立即写今天的日记 |
+| 日记与永久记忆 | 开日记、绑定/解绑身份、立即写今天的日记 |
 | 群聊绑定 | 全部回复 / 只回白名单 / 屏蔽黑名单，各最多 20 个群 |
 | 在线更新 | 填 GitHub 仓库名，检查 / 更新 / 回滚 |
 | 配置文件 | 显示 config.json 的路径 |
@@ -878,10 +874,10 @@ v4 把记忆分成三层：
 | 层 | 存哪 | 谁能用 | 会不会丢 |
 |---|---|---|---|
 | 临时上下文 | `messages` / `chat_log` / `summaries` | 所有会话 | 滚动截断 |
-| 永久记忆 | `perm_memory` | **只有绑定过的 QQ 号** | 永久 |
-| 日记 | `diary` | 只有绑定过的 QQ 号 | 永久，一天一篇 |
+| 永久记忆 | `perm_memory` | **只有绑定过的身份** | 永久 |
+| 日记 | `diary` | 只有绑定过的身份 | 永久，一天一篇 |
 
-**绑定**：在「设置 → 日记与永久记忆」填 QQ 号点「绑定」（最多 20 个）。
+**绑定**：在「设置 → 日记与永久记忆」填好友的名字或 ID 点「绑定」（最多 20 个；V2.7.0 起身份自动匹配，只有一个好友时无需手填）。
 绑定之后：
 
 1. 每次私聊后，后台异步提炼永久记忆（身份 / 喜好 / 关系 / 计划 / 身体 / 工作 / 其他 七类）
@@ -1047,23 +1043,16 @@ NOTICES = [
 
 API Key 只写本机 `config.json` 的 `cloud_api_key`，**不进开源包**，界面只显示 `sk-abc****wxyz`。
 
-### 22. QQ 接入（NapCat）自动检测 / 一键安装
+### 22. 邻聊底座（自动检测 / 一键启动）
 
-设置 → QQ 接入，那张卡直接显示：
+「设置 → 邻聊」卡片直接显示：
 
-```
-✅ NapCat 正在运行，已登录
-   目录：D:\napcat-fw
-   启动器：D:\napcat-fw\napiLoader.bat
-   HTTP 3000 · WS 3001
-```
+- **启动 / 刷新**：拉起底座并等 WS（默认 5702）就绪，状态灯实时显示连通情况
+- **我的邻聊账号**：显示我的好友码（复制 / 重取 / 发招呼），让对方能在邻聊里加我
+- **添加联系人**：填对方地址（如 `192.168.1.7:45871`）加好友；联系人列表可「全部通过 / 清理过期请求」
+- **高级设置**：启用邻聊（`linchat_enabled`，默认开）、随启动自启（`linchat_auto_launch`）、本地端口（`linchat_ws_port`，默认 5702）、邻聊里显示的名字、消息桥（掉线自动重连，灯一直红就点「重连」）
 
-四按钮：重新检测 / 启动 NapCat / 打开目录 / 检查最新版本（能下载安装到 `数据目录/napcat`）。
-
-三档自检策略（`napcat_check_mode`）：`install`（只在第一次启动时检测，默认）/ `always` / `never`。
-
-探活是三层：TCP 端口 → HTTP `/get_login_info` → WS 3001。`running` 只要求 HTTP 或 WS 有一个通，
-因为 NapCat 从起到登录完成之间有一段只有一个端口在。
+底座是内置运行时（`runtime/` 目录），不用单独安装。桥没连上时，所有邻聊相关能力（回复 / 发动态 / 点赞）如实报「发不出去」（不假成功）。
 
 ### 23. 公告弹窗 + 通知中心
 
@@ -1089,7 +1078,7 @@ API Key 只写本机 `config.json` 的 `cloud_api_key`，**不进开源包**，�
 | 载入记忆 | `merge` 追加（冲突标 superseded）/ `replace` 先清空再整批写入 |
 | 重编译 | 补 `norm_key`、去重、把 v4 之前 `memories` 表的数据搬到 `perm_memory`。**跑前自动备份** |
 
-导出的 JSON 顶层必须有 `"format": "qq-agent-memory"`，导入时校验这个字段。
+导出的 JSON 顶层带 `format` 字段（内部存档标记，历史值——老备份原样可导入；格式对外名为 `xjy-json`）。
 
 ### 26. 卸载时保留数据
 
@@ -1176,8 +1165,8 @@ API Key 只写本机 `config.json` 的 `cloud_api_key`，**不进开源包**，�
 `moment_comment_loop()` 每 5 分钟扫一次 → 拿评论 → 模型看「说说正文 + 评论内容」生成回复 →
 优先投到评论区，评论区不支持就私聊发。
 
-> **现实限制**：多数 NapCat 版本**读不到**说说评论（`get_qzone_msg_list` / `get_qzone_msg` 都是 `不支持的Api`）。
-> 为此做了 `qzone_inbox/` 收件箱 —— 你从手机看到评论，复制粘贴进这个目录（一行一条，或 `昵称: 内容`），程序当成评论处理。
+> **现实限制**：邻聊底座本身没有评论帧，动态评论**读不到** —— 评论回复功能如实报失败（V2.5.1 起）。
+> 旧空间（qzone）评论链已冻结（`qzone_enabled` 默认关），`qzone_inbox/` 收件箱不在主流程里；想回应评论就直接在私聊里回。
 
 去重键 `(moment_tid, commenter_id, content)`，同一条不会回好几遍。
 
@@ -1198,12 +1187,12 @@ kind 和中文的对应在 `usage.KIND_CN`（13 类）和前端 `KIND_CN`，两�
 
 ### 34. 记忆多格式导入导出
 
-导出 6 种：`qq-agent`（原生）/ `generic-json` / `jsonl` / `csv` / `markdown` / `txt`。
+导出 6 种：`xjy-json`（本软件格式，旧名 `qq-agent` 仍被导入识别）/ `generic-json` / `jsonl` / `csv` / `markdown` / `txt`。
 导入自动识别（认不出可手动指定），合并时冲突条目标 `superseded`。
 
 | 格式 | 认什么 |
 |---|---|
-| `csv` | 表头 `user_id/账号/qq`、`content/内容/记忆/事实`、`category/分类`、`importance/重要度` |
+| `csv` | 表头 `user_id/uid/account/账号`（历史别名同样识别）、`content/内容/记忆/事实`、`category/分类`、`importance/重要度` |
 | `generic-json` | 裸数组 / `{"items":[...]}` / 单个记录对象（靠 `_RECORD_KEYS` 判） |
 | `jsonl` | 每行一个 JSON 对象（单行也算） |
 | `markdown` | `## 账号` 分段 + `- 内容` |
@@ -1269,8 +1258,8 @@ kind 和中文的对应在 `usage.KIND_CN`（13 类）和前端 `KIND_CN`，两�
 - 或者按你的要求「全部都点赞+评论」（`always`）、「只看不互动」（`readonly`）；
 - 你在评论区回它，**它会接着回你，一直回到没人再回为止**（`threads_awaiting_reply` 找"最后一条是别人说的"的线索）。
 
-⚠️ **现实限制**：多数 NapCat 版本**没有**读说说列表的接口（实测本机 `get_qzone_msg_list` 等 10 个 action 全返回 `不支持的Api`）。所以做了收件箱兜底：
-把看到的动态贴进 `feed_inbox/*.txt`（一行一条），点「现在看一轮」就处理。
+⚠️ **现实限制**：邻聊底座的动态操作有列表 / 发 / 点赞，但没有读评论帧 —— 「评论 / 跟评」路径如实报不支持（V2.5.1 起）；
+旧空间（qzone）动态链已冻结（`qzone_enabled` 默认关）。`feed_inbox/*.txt` 仍是手动兜底（一行一条），点「现在看一轮」处理。
 
 ### 39. 记忆搬家了：统一放在 `memory/`
 
@@ -1291,7 +1280,7 @@ kind 和中文的对应在 `usage.KIND_CN`（13 类）和前端 `KIND_CN`，两�
 | 模块 | 你能做的 |
 |---|---|
 | 主动关心计划 | 看列表（待发/已发/已取消筛选）、就地改时间与问法、取消、删除、手动加（`+30m` / `21:30` / `2026-10-23 09:00`） |
-| 主动回复 | 同上（QQ号 + 要问什么 + 什么时候） |
+| 主动回复 | 同上（好友 + 要问什么 + 什么时候） |
 
 两者不一样，别混：
 
@@ -1300,7 +1289,7 @@ kind 和中文的对应在 `usage.KIND_CN`（13 类）和前端 `KIND_CN`，两�
 
 ### 41. 临时记忆 ⇄ 永久记忆：勾一下就能转
 
-- 临时记忆列表：勾选若干条对话 → 选「转给哪个QQ」→ 「选中转永久」；
+- 临时记忆列表：勾选若干条对话 → 选「转给哪个好友」→ 「选中转永久」；
 - 永久记忆列表：勾选若干条 → 「选中转临时」。
 
 永久 → 临时**不是删除**，是把状态标成 `archived`（还能恢复），并往会话里写一条「（以前记住的，现在只当临时上下文）」的提示。
@@ -1342,7 +1331,7 @@ kind 和中文的对应在 `usage.KIND_CN`（13 类）和前端 `KIND_CN`，两�
 | 模型来源 | 本地 LM Studio | `config.json` → `lm_provider`（local / deepseek / openai / …） |
 | 云端每日 token 上限 | 200000 | `config.json` → `usage_daily_limit`（0 = 不限） |
 | 用量保护 | 开 | `config.json` → `usage_guard_enabled` |
-| NapCat 自动检测 | 只第一次 | `config.json` → `napcat_check_mode`（install / always / never） |
+| 邻聊底座 | 开（随启动自启） | `config.json` → `linchat_enabled`（默认开）/ `linchat_auto_launch` / `linchat_ws_port`（默认 5702） |
 | 公告弹窗 | 开 | `config.json` → `notice_popup` |
 | 公告铃铛 | 开 | `config.json` → `notice_center` |
 | 卸载保留数据 | 是 | `config.json` → `keep_data_on_uninstall` |
@@ -1354,7 +1343,7 @@ kind 和中文的对应在 `usage.KIND_CN`（13 类）和前端 `KIND_CN`，两�
 | 说说评论回复 | 关 | `config.json` → `moment_comment_enabled` |
 | 生图 | 关 | `config.json` → `imagegen_enabled` |
 | 聊天发放生成图 | 关（12% 概率） | `config.json` → `sticker_gen_enabled` / `sticker_gen_chance` |
-| 默认导出格式 | `qq-agent` | `config.json` → `memory_format` |
+| 默认导出格式 | `xjy-json`（旧值 `qq-agent` 仍被识别） | `config.json` → `memory_format` |
 | 本地模型开关 | 开 | `config.json` → `local_enabled` |
 | 云端 API 开关 | 关 | `config.json` → `api_enabled` |
 | 模型优先级列表 | 空（走老的单模型设置） | `config.json` → `model_chain`（最多 10 个） |
@@ -1391,7 +1380,7 @@ kind 和中文的对应在 `usage.KIND_CN`（13 类）和前端 `KIND_CN`，两�
 | 后台主程序 `backend_server`（agent） | ≈140 MB | ≈2% | 51 | 记忆、调度、模型调用 |
 | API 小进程 `backend_server`（api） | ≈8 MB | 0% | 1 | 界面 ↔ 后台的桥 |
 | 邻聊底座 java（装了邻聊才有） | ≈86 MB | ≈0.2% | 102 | 邻聊自己的服务 |
-| **合计** | **≈280 MB** | **≈2%（一个核）** | — | 不含 NapCat、MC 桥接 |
+| **合计** | **≈280 MB** | **≈2%（一个核）** | — | 不含 MC 桥接 |
 
 - **显存占用 0**：小鲸鱼自己不推理。用云端 API 时推理在云端；用本机 LM Studio / llama.cpp 时推理在你启动的那个模型服务进程里，不额外吃小鲸鱼的显存。
 - 空闲时 CPU 基本为 0；只有有人说话、或到点触发定时任务时才忙一下。
@@ -2011,19 +2000,19 @@ v6 只有"一个当前端点"，所以 `_unsupported.add("reasoning_effort")` �
 **Q: 机器人不回话**
 按顺序查：
 1. `curl http://127.0.0.1:1234/v1/models` — LM Studio
-2. `curl -X POST http://127.0.0.1:3000/get_login_info -d "{}"` — NapCat
-3. `Get-NetTCPConnection -State Listen | ? LocalPort -eq 3001` — WebSocket
-4. `D:\qq-agent\agent.log` — 有没有 `WS 已连接`
+2. 5702 端口（邻聊底座 WS，`linchat_ws_port`） — 底座起没起
+3. 「设置 → 邻聊」卡片状态灯 — 消息桥连没连（红 = 没连）
+4. `agent.log`（程序目录同级） — 有没有 `WS 已连接`
 
-**Q: 端口 3000/3001 都不开**
-99% 是配置文件 BOM 问题，见坑 1。
+**Q: 邻聊底座 / 5702 端口不通**
+先「设置 → 邻聊 → 启动」把底座拉起来，确认端口与 `linchat_ws_port` 一致；配置文件 BOM 问题同理，见坑 1。
 
 **Q: 一条消息回了好几条**
 这是最需要注意的。见坑 8，按这个顺序查：
 
 ```powershell
 # 1. 有几个连接？
-(Get-NetTCPConnection -LocalPort 3001 -State Established).Count
+(Get-NetTCPConnection -LocalPort 5702 -State Established).Count
 # 正常应该是 1。大于 1 说明有多个 Agent 或僵尸进程
 
 # 2. 有几个 python 进程？
@@ -2031,12 +2020,11 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Select ProcessId,Com
 # 正常应该只有 1 个跑 agent.py
 
 # 3. 清理
-D:\qq-agent\stop.bat
-# 如果还杀不掉，说明是提权进程，需要管理员权限 taskkill
+# 在控制台点「停止 Agent」，或直接关掉控制台；僵尸进程用 taskkill（必要时管理员）
 ```
 
-**Q: 发消息没反应，但 NapCat 日志显示收到了**
-WS 断连丢消息，见坑 7。
+**Q: 发消息没反应，但邻聊底座日志显示收到了**
+WS 断连丢消息，见坑 7（消息桥会自动重连；灯一直红就点「重连」）。
 
 **Q: 追问图片答非所问**
 会话并发问题，见坑 9。
@@ -2053,16 +2041,16 @@ WS 断连丢消息，见坑 7。
 2. 当前时间是否在 8:00–23:00
 3. `grep "\[说说\]" agent.log` 看模型是不是一直返回 SKIP
 
-**Q: 发说说报 ENOTFOUND**
-NapCat 进程自身的 DNS 问题，重启 NapCat 试试。宿主机能 `ping` 通不代表 NapCat 能解析。
+**Q: 发动态报错**
+先看「设置 → 邻聊」状态灯：没连上会如实报「发不出去」（不假成功）；底座在跑但灯红就点「重连」，还是不行就重启底座。
 
 **Q: 表情包不发**
 1. `stickers/` 目录是不是空的
 2. 回复里有没有被识别到情绪（界面「活人感」→「测试匹配」可以直接试）
 3. 45% 概率，本来就不是每条都发
 
-**Q: QQ 闪退**
-确认用 `D:\napcat-fw\napiLoader.bat`，不是 `D:\napcat\napcat\launcher.bat`。
+**Q: 邻聊底座异常**
+用「设置 → 邻聊 → 启动」重新拉起底座，等状态灯变绿；底座是内置运行时（`runtime/`），不需要单独安装或换启动器。
 
 **Q: 速度变慢**
 正常 19-30 tok/s。掉到个位数说明 LM Studio 显存层数超过 24 层，
@@ -2096,10 +2084,9 @@ v6 默认「模型决定发不发」，模型觉得没什么好说的就跳过�
 2. 三个来源目录有没有图（`moment_images/` / `stickers/` / `generated/`）
 3. 来源选 `generated` 的话还要开生图
 
-**Q: 说说评论不回**
-1. 设置 → 说说评论 → 开关开了没
-2. 多数 NapCat 版本**读不到**说说评论 —— 用 `qzone_inbox/` 手打进去（一行一条，或 `昵称: 内容`）
-3. 界面「活人感 → 说说评论」点「收取」手动触发一次
+**Q: 动态评论不回**
+1. 邻聊底座连没连（「设置 → 邻聊」状态灯）—— 没连上会如实报「发不出去」（不假成功）
+2. 底座没有评论帧，读评论路径不支持（V2.5.1 起）；想回应评论就直接在私聊里回
 
 **Q: 生图一直失败**
 1. `imagegen_base` 要以 `/v1` 结尾（例：`https://api.openai.com/v1`）
@@ -2118,7 +2105,7 @@ v6 默认「模型决定发不发」，模型觉得没什么好说的就跳过�
 3. 点「刷新」没有
 
 **Q: 记忆导入说识别不出格式**
-手动指定格式再试。支持 `qq-agent` / `generic-json` / `jsonl` / `csv` / `markdown` / `txt`。
+手动指定格式再试。支持 `xjy-json`（旧值 `qq-agent` 同样识别）/ `generic-json` / `jsonl` / `csv` / `markdown` / `txt`。
 CSV 至少要有 `content`（或 `内容`）这一列。
 
 ---
@@ -2150,12 +2137,12 @@ CSV 至少要有 `content`（或 `内容`）这一列。
 本地端点（llama.cpp / LM Studio）多数**不返回 `usage` 字段**，代码按 `字符数 // 4` 估算，
 只能当参考。云端一般都有真实值。
 
-**Q: 开机老弹「要不要装 NapCat」**
-「设置 → QQ 接入 → 启动时自动检测」改成「只在第一次启动时检测」或「完全不检测」。
+**Q: 开机邻聊底座没自动起**
+确认 `config.json` 里 `linchat_enabled`（默认开）和 `linchat_auto_launch`（随启动自启）都是开。
 
-**Q: NapCat 显示已安装但没运行**
-那张卡是黄点。点「启动 NapCat」，等 20~30 秒登录完成再「重新检测」。
-（`running` 判定是 HTTP 或 WS 有一个通就行，因为 NapCat 从起到登录完成之间有一段只有一个端口在。）
+**Q: 邻聊底座显示已装但没运行**
+卡片上是黄灯。点「启动」，等 WS（默认 5702）就绪再「刷新」；灯一直红就点「重连」。
+（消息桥断线会自动重连，`running` 判定以 WS 连通为准。）
 
 **Q: 公告每次都弹 / 点知道了铃铛还有未读**
 这是两套状态：`notice_popup_shown`（弹过窗）和 `notice_read`（读过）。
@@ -2165,46 +2152,42 @@ CSV 至少要有 `content`（或 `内容`）这一列。
 
 ## 文件位置
 
+以下路径都**相对程序目录**（打包版 = `小鲸鱼.exe` 所在目录；源码版 = 仓库根目录）：
+
 | 用途 | 路径 |
 |---|---|
-| 图形界面入口 | `D:\qq-agent\app_ui.py` |
-| 界面页面 | `D:\qq-agent\index.html` |
-| Agent 主程序 | `D:\qq-agent\agent.py` |
-| 配置中心 | `D:\qq-agent\config.py` / `config.json` |
-| 人设加载器 | `D:\qq-agent\personas.py` / `personas.json` |
-| 记忆与事件 | `D:\qq-agent\memory.py` / `memory\memory.db`（v7 起在 `memory\` 里） |
-| 表情包模块 | `D:\qq-agent\stickers.py` |
-| 表情包图片 | `D:\qq-agent\stickers\` |
-| **模型提供方预设** | `D:\qq-agent\providers.py` |
-| **token 用量统计** | `D:\qq-agent\usage.py` |
-| **NapCat 检测/安装** | `D:\qq-agent\napcat_mgr.py` |
-| **记忆重编译** | `D:\qq-agent\mem_rebuild.py` |
-| **记忆备份** | `D:\qq-agent\memory_backup\` |
-| **QQ 空间（说说/评论）** | `D:\qq-agent\qzone.py` |
-| **生图** | `D:\qq-agent\imagegen.py` / `generated\` |
-| **记忆多格式** | `D:\qq-agent\formats.py` |
-| **多语言** | `D:\qq-agent\i18n.py` / `langs\` |
-| **背景图** | `D:\qq-agent\backgrounds\` |
-| **说说预制配图** | `D:\qq-agent\moment_images\` |
-| **评论收件箱** | `D:\qq-agent\qzone_inbox\` |
-| **动态收件箱（v7）** | `D:\qq-agent\feed_inbox\` |
-| **记忆目录（v7）** | `D:\qq-agent\memory\`（主库 + `exports\` + `backups\`） |
-| 启动 / 停止 | `D:\qq-agent\start.bat` / `stop.bat` |
-| 运行日志 | `D:\qq-agent\agent.log` |
-| 技术文档 | `D:\qq-agent\TECH_DOC.md` |
-| **全量更新日志（v1→V1.1.0）** | `D:\qq-agent\更新日志.md` |
-| **V1.1.0 更新说明（本版）** | `D:\qq-agent\V1.1.0-更新说明.md` |
-| v8 更新说明 | `D:\qq-agent\v8-更新说明.md` |
-| v7 更新说明 | `D:\qq-agent\v7-更新说明.md` |
-| v6 更新说明 | `D:\qq-agent\v6-更新说明.md` |
-| v5 更新说明 | `D:\qq-agent\v5-更新说明.md` |
-| 人设教程 | `D:\qq-agent\人设自定义指南.md` |
-| 打包脚本 | `D:\qq-agent\build.bat`（双击即可打包） |
-| NapCat 程序 | `D:\napcat-fw` |
-| NapCat 配置 | `D:\napcat-fw\config\onebot11_2145216414.json` |
-| NapCat 日志 | `D:\napcat-fw\logs\` |
-| 模型 | `E:\models\unsloth\Qwen3.5-35B-A3B-GGUF` |
-| LM Studio | `D:\LM\LM Studio` |
+| 图形界面入口 | `小鲸鱼.exe`（打包版） |
+| 界面页面 | `desktop\src\index.html`（源码版） |
+| Agent 主程序 | `agent.py`（源码版）/ `resources\`（打包版后端） |
+| 配置中心 | `config.json`（exe 同级） |
+| 人设加载器 | `personas.json` + `personas\`（一人一卡） |
+| 记忆与事件 | `memory.py` / `memory\memory.db`（主库 + `exports\` + `backups\`） |
+| 表情包模块 | `stickers.py` |
+| 表情包图片 | `stickers\` |
+| **模型提供方预设** | `providers.py` |
+| **token 用量统计** | `usage.py` |
+| **邻聊底座** | `linchat_mgr.py` + `core\linchat_bridge.py`（桥接长连接，WS 默认 5702） |
+| **邻聊适配器（脑体分离）** | `xjpbus\linchat_adapter.py` |
+| **记忆重编译** | `mem_rebuild.py` |
+| **记忆备份** | `memory_backup\` |
+| **旧空间链（已冻结）** | `qzone.py`（`qzone_enabled` 默认关） |
+| **生图** | `imagegen.py` / `generated\` |
+| **记忆多格式** | `formats.py`（6 种：`xjy-json`（旧值 `qq-agent`）/ `generic-json` / `jsonl` / `csv` / `markdown` / `txt`） |
+| **多语言** | `i18n.py` / `langs\` |
+| **背景图** | `backgrounds\` |
+| **动态预制配图** | `moment_images\` |
+| **评论收件箱（旧，不在主流程）** | `qzone_inbox\` |
+| **动态收件箱** | `feed_inbox\` |
+| **记忆目录** | `memory\`（主库 + `exports\` + `backups\`） |
+| 启动 / 停止 | 控制台「启动 Agent」/「停止 Agent」 |
+| 运行日志 | `agent.log` |
+| 技术文档 | `Docs\TECH_DOC.md` |
+| **全量更新日志（v1→V5.1.0）** | `Docs\更新日志.md` |
+| **各版更新说明** | `Docs\v5-更新说明.md` / `v6-更新说明.md` / `v7-更新说明.md` / `v8-更新说明.md` / `V1.1.0-更新说明.md` 等 |
+| 人设教程 | `Docs\人设自定义指南.md` |
+| 打包脚本 | `build.bat`（双击即可打包） |
+| 邻聊底座运行时 | `runtime\`（内置运行时，数据目录 `linchat\`） |
+| 本地模型 | LM Studio（:1234）/ Ollama（:11434）的部署目录 |
 
 > **打包版**（`小鲸鱼.exe`）的 `config.json` / `personas.json` / `agent.log` /
 > `memory\` / `stickers/` 都在 **exe 同级目录**，不在 `_internal\` 里。改配置改外面那份。
